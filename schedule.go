@@ -76,7 +76,7 @@ func main() {
 	// Heartbeat also picks up edits to schedule.yaml, so a change applies
 	// within one heartbeat with no restart.
 	heartbeat := func() {
-		slogger.With("job", "Heartbeat 💓").Info("Running Job")
+		slogger.With("job", "Heartbeat 💓").Info("Running job")
 		js.reloadIfChanged()
 	}
 	if _, err := s.NewJob(gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(0, 2, 1))),
