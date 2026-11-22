@@ -4,68 +4,57 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Overview
 
-**schedule** is a Go-based job scheduler that replaces/supplements Windows Task Scheduler for automating batch jobs on the SKELTON server. It runs as a long-running service, executing batch files at configured times.
+**schedule** is a Go job scheduler that runs SKELTON's batch jobs at set times, in place of
+Windows Task Scheduler. It runs as a long-running process (as `SKELTON\Administrator`).
 
 **Module**: `github.com/pootwaddle/schedule`
 **Type**: Executable (service)
 
+Since 2026-11-22 the jobs live in **`C:\AUTOJOB\schedule.yaml`** (autojob repo), not in
+the code, and schedule.exe rereads that file at each heartbeat. Adding, moving or
+disabling a job is a yaml edit: no compile, no restart. The job list and times are
+documented in the yaml itself; don't duplicate them here.
+
 ## Dependencies
 
-- `github.com/carlescere/scheduler` - Job scheduling library
-- `github.com/pootwaddle/slogger` - Structured logging
+- `github.com/go-co-op/gocron/v2`: scheduling. Replaced carlescere/scheduler (unmaintained since 2017, no monthly jobs). Pinned in go.mod; its releases are frequent, so read the changelog before bumping.
+- `go.yaml.in/yaml/v4`: schedule.yaml, strict (`WithKnownFields`), same as retention and backup.
+- `github.com/pootwaddle/slogger`: logging.
 
-## Scheduled Jobs
+## Usage
 
-### Daily Jobs
-| Time | Job | Batch File | Purpose |
-|------|-----|-----------|---------|
-| 00:00:01 | RotateLog | (internal) | Log file rotation |
-| 00:04:04 | Retention | `retention.bat` | Retention cleanup by `C:\AUTOJOB\retention.yaml`, emails results (see `retention` repo) |
-| 00:23:23 | Backup | `backup.bat` | C: and D: folders to brooks by `C:\AUTOJOB\backup.yaml`, emails results (see `backup` repo). Reaches brooks with a `cmdkey` credential stored for SKELTON\Administrator, the account schedule.exe runs as; re-add it after a rebuild or brooks password change |
-| 03:33:05 | BirdBuddy | `birdbuddy.bat` | Bird Buddy data processing |
-| 03:33:10 | WebbyStats | `webby.bat` | Web statistics processing |
-| 03:33:15 | DailyTemplates | `daytmpl.bat` | Generate daily markdown files |
-| 03:33:33 | GetFit | `getfit.bat` | Fitness data processing |
-| 03:33:35 | Fortune | `FORTUN.BAT` | Fortune/joke generation |
-| 03:45:10 | GA4Report | `ga4.bat` | Google Analytics daily collection |
-| 03:45:15 | GSCReport | `gsc.bat` | Search Console daily collection |
-| 03:50:00 | GoogleSumm | `googlesumm.bat` | GA4 + Search Console recap email |
-| 04:04:04 | WebSumm | `websum.bat` | Web stats recap email |
-| 04:30:00 | JobCheck | `jobcheck.bat` | Nightly job-status digest email (see `jobcheck` repo) |
-| 11:59:55 | LogSumm | `logsumm.bat` | Email log summary (noon) |
-| 23:59:55 | LogSumm | `logsumm.bat` | Email log summary (midnight) |
+```powershell
+schedule.exe                                   # runs C:\AUTOJOB\schedule.yaml
+schedule.exe -config <path>                    # another yaml
+schedule.exe -check -config C:\AUTOJOB\schedule.yaml   # validate, list next runs, exit
+```
 
-### Weekly Jobs
-| Schedule | Job | Batch File | Purpose |
-|----------|-----|-----------|---------|
-| Monday 06:20:15 | Reserves | `RESERVES.BAT` | Fire department reserves |
-| Friday 03:33:38 | Gem | `gem.bat` | Gem processing |
-
-### Recurring Jobs
-| Interval | Job | Batch File | Purpose |
-|----------|-----|-----------|---------|
-| 2 min | CleanGrey | `grey.bat` | Greylist cleanup |
-| 5 min | LogParse | `logparse.bat` | SMTP log parsing |
-| 5 min | IMAPBlock | `imapblock.bat` | IMAP login failures -> deny list + IMAP firewall rules |
-| 7 min | SpamParse | `spamparse.bat` | Spam analysis |
-| 9 min | Heartbeat | (internal) | Liveness log message |
-| 303 min | RiverCheck | `river.bat` | River level check (~5h 3m) |
+`-check` gives each job a no-op task, so nothing runs. Use it after any yaml edit.
 
 ## Architecture
 
-Single-file application (`schedule.go`). Each job is a closure that calls `exec.Command("CMD", "/C", "C:\\AUTOJOB\\<script>.bat")`. The scheduler library handles cron-like timing. The main goroutine blocks with `select{}`.
+- `config.go`: `Config`/`JobConfig`, `loadConfig`/`validate` (unknown keys, unique names, exactly one of `daily`/`weekly`/`monthly`/`every`/`cron`, parseable times, `every` and `heartbeat` at least 1m, the .bat exists), `definition()` (yaml → gocron `JobDefinition`), and `tryDefinitions`, which adds every job to a never-started scheduler so gocron's own checks (cron specs) also run at load time. Disabled jobs are validated too.
+- `runner.go`: `runBat`, the one job body: log "Running job", `CMD /C <bat>`, log "Job failed" on error. `log_output: true` (backup) uses CombinedOutput and logs it, truncated, on failure.
+- `reload.go`: `jobSet` (gocron job IDs by name), `addAll` at startup, `reloadIfChanged` (called by Heartbeat), and `diffJobs`, a pure function that's unit-tested.
+- `schedule.go`: flags, startup, the two built-in jobs (RotateLog 00:02:01; Heartbeat every `heartbeat`, default 30m), `runCheck`.
 
-### Log Rotation
-Daily log rotation via `rotateLogging()` function that detects date changes and calls `slogger.ReloadLogger()`.
+### Behavior worth knowing
 
-## Build Commands
+- **No overlapping runs**: every job uses `WithSingletonMode(LimitModeReschedule)`, so a run that's due while the same job is still running is skipped (the old library did the same).
+- **`every:` jobs also run at startup** (`WithStartImmediately`), as they did under carlescere, but not when a reload adds them.
+- **Reload** (each heartbeat): if the yaml's modification time changed, load and validate it. An invalid file logs an ERROR once per save and the running schedule stays. A valid one is compared by job name with what's scheduled: new → `NewJob`, gone or newly disabled → `RemoveJob`, any field changed → `Update`, unchanged → untouched (interval timers keep their phase). It logs one line per change and `Reloaded schedule.yaml: +A -R ~C (F failed)`.
+- `RemoveJob`/`Update` don't stop a .bat that's already running; the tasks use plain `exec.Command`, not a context.
+- `heartbeat:` is read at startup only; a reload that changes it logs a warning.
+- A bad yaml at startup exits 1: no schedule is safer than a wrong one.
+- Times are local (`WithLocation(time.Local)`); gocron's default DST policy applies.
+
+## Build, test, deploy
 
 ```powershell
+go test
 go build
 ```
 
-## Important Notes
-
-- Stop `schedule.exe` on SKELTON before deploying new version.
-- All batch files are at `C:\AUTOJOB\` on the SKELTON server.
-- Runs indefinitely - blocks with `select{}` after scheduling all jobs.
+- Deploy with `C:\AUTOJOB\exe.bat`. Stop schedule.exe on SKELTON first; start it again afterwards.
+- `schedule.yaml` deploys like any autojob file: edit in the autojob repo, copy to `\\skelton\c\AUTOJOB\`, commit. Or edit it on SKELTON, which the automation backup copies back.
+- When a job is added, moved or dropped, update jobcheck's `archiveChecks`/`doneChecks` too.
