@@ -30,6 +30,16 @@ func TestDiffJobs(t *testing.T) {
 	if !diffJobs(old, old).empty() {
 		t.Error("diffJobs(old, old) not empty")
 	}
+
+	// A check block is jobcheck's: editing it doesn't reschedule the job.
+	withCheck := map[string]JobConfig{}
+	for k, v := range old {
+		v.Check = &Check{Zip: k + "_*.zip"}
+		withCheck[k] = v
+	}
+	if d := diffJobs(old, withCheck); !d.empty() {
+		t.Errorf("check-only edit = %+v, want no change", d)
+	}
 }
 
 // Disabled jobs never reach diffJobs: enabled() leaves them out, so disabling

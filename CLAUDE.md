@@ -33,7 +33,7 @@ schedule.exe -check -config C:\AUTOJOB\schedule.yaml   # validate, list next run
 
 ## Architecture
 
-- `config.go`: `Config`/`JobConfig`, `loadConfig`/`validate` (unknown keys, unique names, exactly one of `daily`/`weekly`/`monthly`/`every`/`cron`, parseable times, `every` and `heartbeat` at least 1m, the .bat exists), `definition()` (yaml → gocron `JobDefinition`), and `tryDefinitions`, which adds every job to a never-started scheduler so gocron's own checks (cron specs) also run at load time. Disabled jobs are validated too.
+- `config.go`: `Config`/`JobConfig`, `loadConfig`/`validate` (unknown keys, unique names, exactly one of `daily`/`weekly`/`monthly`/`every`/`cron`, parseable times, `every` and `heartbeat` at least 1m, the .bat exists), `Check.validate` (the `check:` block), `definition()` (yaml → gocron `JobDefinition`), and `tryDefinitions`, which adds every job to a never-started scheduler so gocron's own checks (cron specs) also run at load time. Disabled jobs are validated too.
 - `runner.go`: `runBat`, the one job body: log "Running job", `CMD /C <bat>`, log "Job failed" on error. `log_output: true` (backup) uses CombinedOutput and logs it, truncated, on failure.
 - `reload.go`: `jobSet` (gocron job IDs by name), `addAll` at startup, `reloadIfChanged` (called by Heartbeat), and `diffJobs`, a pure function that's unit-tested.
 - `schedule.go`: flags, startup, the two built-in jobs (RotateLog 00:02:01; Heartbeat every `heartbeat`, default 30m), `runCheck`.
@@ -57,4 +57,6 @@ go build
 
 - Deploy with `C:\AUTOJOB\exe.bat`. Stop schedule.exe on SKELTON first; start it again afterwards.
 - `schedule.yaml` deploys like any autojob file: edit in the autojob repo, copy to `\\skelton\c\AUTOJOB\`, commit. Or edit it on SKELTON, which the automation backup copies back.
-- When a job is added, moved or dropped, update jobcheck's `archiveChecks`/`doneChecks` too.
+- A job's `check:` block (zip glob, `mai`, `done` program, `done_per_run`, `min`) is for
+  jobcheck, which reads schedule.yaml directly. schedule.exe only validates it, and
+  `diffJobs` ignores it, so editing a check never reschedules the job.

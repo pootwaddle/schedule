@@ -32,7 +32,8 @@ type jobDiff struct {
 func (d jobDiff) empty() bool { return len(d.Add)+len(d.Remove)+len(d.Change) == 0 }
 
 // diffJobs compares the enabled jobs before and after an edit. A disabled job
-// isn't in either map, so disabling one removes it and enabling adds it.
+// isn't in either map, so disabling one removes it and enabling adds it. The
+// check block is jobcheck's, so a change there alone isn't a job change.
 func diffJobs(old, new map[string]JobConfig) jobDiff {
 	var d jobDiff
 	for name, nj := range new {
@@ -40,7 +41,7 @@ func diffJobs(old, new map[string]JobConfig) jobDiff {
 		switch {
 		case !ok:
 			d.Add = append(d.Add, name)
-		case !reflect.DeepEqual(oj, nj):
+		case !sameSchedule(oj, nj):
 			d.Change = append(d.Change, name)
 		}
 	}
@@ -53,6 +54,11 @@ func diffJobs(old, new map[string]JobConfig) jobDiff {
 	sort.Strings(d.Remove)
 	sort.Strings(d.Change)
 	return d
+}
+
+func sameSchedule(a, b JobConfig) bool {
+	a.Check, b.Check = nil, nil
+	return reflect.DeepEqual(a, b)
 }
 
 // jobOptions are shared by every yaml job: its name for gocron's logs, and

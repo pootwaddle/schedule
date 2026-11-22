@@ -36,6 +36,43 @@ type JobConfig struct {
 	Cron      string   `yaml:"cron"`    // six fields, seconds first
 	Disabled  bool     `yaml:"disabled"`
 	LogOutput bool     `yaml:"log_output"` // on failure, log the .bat's output
+	Check     *Check   `yaml:"check"`      // what jobcheck looks for; schedule.exe only validates it
+}
+
+// Check tells jobcheck (github.com/pootwaddle/jobcheck) how to tell that a job
+// ran: zips in D:\ARCHIVE and/or slogger.Done records. jobcheck works out how
+// many runs to expect from the job's schedule. schedule.exe ignores it apart
+// from validating it, and changing it doesn't reschedule the job.
+type Check struct {
+	Zip        string `yaml:"zip"`          // glob in D:\ARCHIVE, e.g. "webbystats_*.zip"
+	Mai        bool   `yaml:"mai"`          // a zip must hold a .MAI (the tool wrote its email)
+	Done       string `yaml:"done"`         // slogger.Done program name (the exe, lowercased)
+	DonePerRun int    `yaml:"done_per_run"` // done records per run, default 1
+	Min        int    `yaml:"min"`          // expected runs, overriding the schedule's count
+}
+
+func (c *Check) validate() error {
+	var errs []error
+	if c.Zip == "" && c.Done == "" {
+		errs = append(errs, errors.New("check: want zip, done or both"))
+	}
+	if c.Zip != "" {
+		if strings.ContainsAny(c.Zip, `/\`) {
+			errs = append(errs, fmt.Errorf("check: zip %q: a file name pattern, not a path", c.Zip))
+		} else if _, err := filepath.Match(c.Zip, ""); err != nil {
+			errs = append(errs, fmt.Errorf("check: zip %q: %w", c.Zip, err))
+		}
+	}
+	if c.Mai && c.Zip == "" {
+		errs = append(errs, errors.New("check: mai needs zip"))
+	}
+	if c.DonePerRun < 0 || (c.DonePerRun > 0 && c.Done == "") {
+		errs = append(errs, errors.New("check: done_per_run needs done, and at least 1"))
+	}
+	if c.Min < 0 {
+		errs = append(errs, errors.New("check: min can't be negative"))
+	}
+	return errors.Join(errs...)
 }
 
 // DaysAt is the weekly/monthly form: which days, and at what times.
@@ -113,6 +150,11 @@ func (c *Config) validate() error {
 		}
 		if _, err := j.definition(); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", label, err))
+		}
+		if j.Check != nil {
+			if err := j.Check.validate(); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", label, err))
+			}
 		}
 	}
 	if len(errs) > 0 {

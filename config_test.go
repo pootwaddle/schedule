@@ -46,6 +46,10 @@ jobs:
     bat: a.bat
     every: 5m
     disabled: true
+  - name: G
+    bat: a.bat
+    every: 5m
+    check: { zip: "g_*.zip", mai: true, done: g, done_per_run: 2, min: 200 }
 `, "a.bat")
 	cfg, err := loadConfig(path)
 	if err != nil {
@@ -54,8 +58,8 @@ jobs:
 	if cfg.heartbeatEvery.Minutes() != 10 {
 		t.Errorf("heartbeat = %v", cfg.heartbeatEvery)
 	}
-	if got := len(cfg.enabled()); got != 5 {
-		t.Errorf("enabled = %d, want 5", got)
+	if got := len(cfg.enabled()); got != 6 {
+		t.Errorf("enabled = %d, want 6", got)
 	}
 }
 
