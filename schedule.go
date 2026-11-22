@@ -176,6 +176,21 @@ func main() {
 		}
 	}
 
+	// toppages reports the month just finished, so it runs only on the 1st.
+	// The scheduler has no monthly interval, so it's scheduled daily and skips.
+	toppages := func() {
+		if time.Now().Day() != 1 {
+			return
+		}
+		displayName := "TopPages 🏆"
+		slogger.With("job", displayName).Info("Running job")
+		cmd := exec.Command("CMD", "/C", "C:\\AUTOJOB\\toppages.bat")
+		err := cmd.Run()
+		if err != nil {
+			slogger.With("job", displayName, "error", err).Error("Job failed")
+		}
+	}
+
 	retention := func() {
 		displayName := "Retention 🧹"
 		slogger.With("job", displayName).Info("Running job")
@@ -271,6 +286,7 @@ func main() {
 	scheduler.Every().Day().At("03:45:15").Run(gsc)
 	scheduler.Every().Day().At("03:50:00").Run(googlesum)
 	scheduler.Every().Day().At("04:04:04").Run(websum)
+	scheduler.Every().Day().At("04:10:00").Run(toppages) // skips unless the 1st
 	scheduler.Every().Day().At("04:30:00").Run(jobcheck) // after the last morning email
 	scheduler.Every().Day().At("07:33:05").Run(birdbuddy)
 
