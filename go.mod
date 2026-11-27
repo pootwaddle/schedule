@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/go-co-op/gocron/v2 v2.23.2
 	github.com/google/uuid v1.6.0
-	github.com/pootwaddle/slogger v0.0.33
+	github.com/pootwaddle/slogger v0.0.34
 	go.yaml.in/yaml/v4 v4.0.0
 )
 
